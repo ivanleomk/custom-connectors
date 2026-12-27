@@ -1,0 +1,106 @@
+# Custom Connectors for Gemini Agent
+
+A simple, forkable reference repo showing what a **Custom Connector** is, how to deploy one to **Google Cloud Run**, and how to connect it to **Gemini Agent**.
+
+Both folders wrap the public [PokéAPI](https://pokeapi.co/) with the **exact same 2 tools** (`get_pokemon` and `list_pokemon_by_type`) so you can deploy immediately without any API keys, point Gemini Agent at it, and compare the two setups side by side:
+
+| Folder | Auth | Purpose |
+| :--- | :--- | :--- |
+| [`no-oauth/`](./no-oauth) | None | Bare-minimum connector (~45 lines) to understand the core pieces |
+| [`with-oauth/`](./with-oauth) | Google OAuth + Email Allowlist | The exact same connector, locked down for personal/private data |
+
+---
+
+## What Is a Custom Connector?
+
+A **Custom Connector** is a small web service that speaks **MCP (Model Context Protocol)** over HTTP.
+
+It lets Gemini Agent call your own Python functions—whether that's querying a public API like PokéAPI, reading a private database, or wrapping Google Drive or a personal CRM:
+
+```text
+Gemini Agent  ──(HTTPS /mcp/)──▶  FastAPI + FastMCP on Cloud Run  ──▶  PokéAPI (or your data/API)
+```
+
+### Quick tl;dr of the terms
+
+- **MCP (Model Context Protocol):** The standard protocol AI agents use to discover and call external tools over HTTP.
+- **FastMCP:** A Python library that turns `@mcp.tool()` functions into an MCP server and handles Google OAuth.
+- **Cloud Run:** Google Cloud's serverless container host. It scales to zero when idle and wipes local memory/disk on restarts.
+- **GCS (Google Cloud Storage) bucket:** Persistent cloud file storage. Not needed for `no-oauth` (there's no login state to remember), but needed for `with-oauth` (and useful for any files/data you want to persist across restarts).
+- **OAuth (Client ID & Secret):** The "Sign in with Google" flow that lets Gemini Agent prove which Google account is calling your connector.
+- **OAuth discovery (`/.well-known/oauth-protected-resource`):** A small JSON route at the root of your domain that tells Gemini Agent where to start the sign-in flow.
+
+---
+
+## Part 1: Starting Without OAuth ([`no-oauth/`](./no-oauth))
+
+The simplest connector is a single file: [`no-oauth/src/no_oauth_connector/server.py`](./no-oauth/src/no_oauth_connector/server.py).
+
+1. Define tools with `@mcp.tool()` (`get_pokemon`, `list_pokemon_by_type`).
+2. Mount FastMCP onto FastAPI at `/mcp` with **`stateless_http=True`**:
+   ```python
+   mcp_app = mcp.http_app(path="/", stateless_http=True)
+   app = FastAPI(lifespan=mcp_app.lifespan)
+   app.mount("/mcp", mcp_app)
+   ```
+   **Why `stateless_http=True`?** Cloud Run scales containers to zero and can spin up multiple instances. Without stateless HTTP, MCP clients hit random session errors whenever a request lands on a fresh container.
+3. Deploy to Cloud Run with **`--allow-unauthenticated`**:
+   ```bash
+   cd no-oauth
+   GCP_PROJECT_ID=your-project ./deploy.sh
+   ```
+   **Why `--allow-unauthenticated`?** Cloud Run's IAM gate sits in front of your app. If it's locked down at the IAM layer, Gemini Agent gets a `403` before it can reach `/mcp/` (or even start an OAuth handshake in Part 2).
+4. **Connect to Gemini Agent:**
+   - Open **Gemini Agent → Connectors / Integrations → Add Custom Connector**.
+   - Paste `https://<YOUR_CLOUD_RUN_URL>/mcp/`, leave auth set to **None**, and save.
+   - Try asking: *"Look up Pikachu and compare its base stats to Gengar."*
+
+> **Security note:** Because Cloud Run is publicly reachable, anyone with the URL can call a `no-oauth` connector. Use Part 2 for anything personal or private.
+
+---
+
+## Part 2: Adding Google OAuth ([`with-oauth/`](./with-oauth))
+
+[`with-oauth/src/oauth_connector/server.py`](./with-oauth/src/oauth_connector/server.py) keeps the exact same `get_pokemon` and `list_pokemon_by_type` tools and adds four things so authentication works reliably on Cloud Run:
+
+### 1. Google OAuth + `/mcp/auth/callback`
+In **Google Cloud Console → Google Auth Platform (OAuth consent screen)**:
+- Create an **External** (or Workspace **Internal**) app, add your Gmail under **Test users**, and include `openid` and `userinfo.email`.
+- Create a **Web application** OAuth client and add this **Authorized redirect URI**:
+  ```text
+  https://<YOUR_CLOUD_RUN_URL>/mcp/auth/callback
+  ```
+  **Why `/mcp/auth/callback`?** Because FastMCP is mounted under `/mcp` on FastAPI (`base_url=f"{BASE_URL}/mcp"`). Omitting `/mcp` causes a `redirect_uri_mismatch` error from Google.
+
+### 2. App-Layer Auth (`EmailAllowlistMiddleware`)
+Since Cloud Run itself is deployed with `--allow-unauthenticated`, auth happens inside the app: `GoogleProvider` verifies the OAuth token, and `EmailAllowlistMiddleware` checks `get_access_token().claims["email"]` on every request so only emails in `ALLOWED_EMAILS` can call your tools.
+
+> **Tip (Calling Google APIs vs. Your Own Backend):**
+> - If you're protecting **your own backend/database**, `openid` + `userinfo.email` is all you need.
+> - If your tools also **call Google APIs** (like Google Drive), add the Google API scope to `SCOPES` and pass `get_access_token().token` as your `Authorization: Bearer ...` header.
+
+### 3. Attach a GCS Bucket for Persistent Storage
+Cloud Run containers wipe their memory and local disk whenever they restart or redeploy. A good pattern for any Cloud Run connector is to attach a private **GCS bucket** so you have a place to store app data, random files, and OAuth state across restarts.
+
+For Google OAuth, FastMCP needs to remember that Gemini Agent has already logged in, plus a fixed `SESSION_SECRET` (`openssl rand -hex 32`) to verify tokens. Pointing `client_storage` at your GCS bucket ([`oauth_store.py`](./with-oauth/src/oauth_connector/oauth_store.py)) and setting `jwt_signing_key=SESSION_SECRET` keeps your connection working across cold starts and redeploys.
+
+Make sure your Cloud Run service account has **Storage Object Admin** on `GCS_BUCKET`.
+
+### 4. Root Login Discovery (`/.well-known/oauth-protected-resource`)
+When you connect Gemini Agent to `https://<YOUR_CLOUD_RUN_URL>/mcp/`, it checks `/.well-known/oauth-protected-resource` at the root of your domain to find the login URL. Since FastMCP is mounted under `/mcp`, we add that small route on the root FastAPI app so Gemini Agent finds `/mcp` instead of getting a `404`.
+
+### Deploy & Connect
+
+```bash
+cd with-oauth
+GCP_PROJECT_ID=your-project \
+BASE_URL=https://<YOUR_CLOUD_RUN_URL> \
+GOOGLE_CLIENT_ID=... \
+GOOGLE_CLIENT_SECRET=... \
+SESSION_SECRET=$(openssl rand -hex 32) \
+GCS_BUCKET=your-bucket \
+ALLOWED_EMAILS=you@gmail.com \
+./deploy.sh
+```
+
+Then in **Gemini Agent → Connectors / Integrations → Add Custom Connector**, paste `https://<YOUR_CLOUD_RUN_URL>/mcp/`. Gemini Agent will automatically discover your OAuth endpoints and prompt you to sign in with Google.
