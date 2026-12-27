@@ -96,7 +96,19 @@ Cloud Run containers wipe their memory and local disk whenever they restart or r
 
 For Google OAuth, FastMCP needs to remember that Gemini Agent has already logged in, plus a fixed `SESSION_SECRET` (`openssl rand -hex 32`) to verify tokens. Pointing `client_storage` at your GCS bucket ([`oauth_store.py`](./with-oauth/src/oauth_connector/oauth_store.py)) and setting `jwt_signing_key=SESSION_SECRET` keeps your connection working across cold starts and redeploys.
 
-Make sure your Cloud Run service account has **Storage Object Admin** on `GCS_BUCKET`.
+Create a private bucket once and grant your Cloud Run service account **Storage Object Admin** on `GCS_BUCKET`:
+
+```bash
+gcloud storage buckets create gs://<YOUR_GCS_BUCKET> \
+  --project="<YOUR_PROJECT_ID>" \
+  --location="us-west1" \
+  --uniform-bucket-level-access
+
+PROJECT_NUMBER=$(gcloud projects describe "<YOUR_PROJECT_ID>" --format="value(projectNumber)")
+gcloud storage buckets add-iam-policy-binding gs://<YOUR_GCS_BUCKET> \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+  --role="roles/storage.objectAdmin"
+```
 
 ### 4. Root Login Discovery (`/.well-known/oauth-protected-resource`)
 When you connect Gemini Agent to `https://<YOUR_CLOUD_RUN_URL>/mcp/`, it checks `/.well-known/oauth-protected-resource` at the root of your domain to find the login URL. Since FastMCP is mounted under `/mcp`, we add that small route on the root FastAPI app so Gemini Agent finds `/mcp` instead of getting a `404`.
