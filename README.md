@@ -74,13 +74,15 @@ The simplest connector is a single file: [`no-oauth/src/no_oauth_connector/serve
 [`with-oauth/src/oauth_connector/server.py`](./with-oauth/src/oauth_connector/server.py) keeps the exact same `get_pokemon` and `list_pokemon_by_type` tools and adds four things so authentication works reliably on Cloud Run:
 
 ### 1. Google OAuth + `/mcp/auth/callback`
-In **Google Cloud Console → Google Auth Platform (OAuth consent screen)**:
-- Create an **External** (or Workspace **Internal**) app, add your Gmail under **Test users**, and include `openid` and `userinfo.email`.
-- Create a **Web application** OAuth client and add this **Authorized redirect URI**:
+Follow Google's [Configure OAuth consent](https://developers.google.com/workspace/guides/configure-oauth-consent) and [Create OAuth client ID](https://developers.google.com/workspace/guides/create-credentials#oauth-client-id) guides to create a **Web application** OAuth client, with two connector-specific details:
+- Under **Audience → Test users**, add your Gmail address (required while the app is in Testing mode), and include `openid` and `userinfo.email` under scopes.
+- Under **Authorized redirect URIs**, add:
   ```text
   https://<YOUR_CLOUD_RUN_URL>/mcp/auth/callback
   ```
   **Why `/mcp/auth/callback`?** Because FastMCP is mounted under `/mcp` on FastAPI (`base_url=f"{BASE_URL}/mcp"`). Omitting `/mcp` causes a `redirect_uri_mismatch` error from Google.
+
+![Google Auth Platform OAuth Web client configuration](./assets/google-oauth-client.png)
 
 ### 2. App-Layer Auth (`EmailAllowlistMiddleware`)
 Since Cloud Run itself is deployed with `--allow-unauthenticated`, auth happens inside the app: `GoogleProvider` verifies the OAuth token, and `EmailAllowlistMiddleware` checks `get_access_token().claims["email"]` on every request so only emails in `ALLOWED_EMAILS` can call your tools.
