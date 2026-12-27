@@ -143,7 +143,9 @@ Then in Gemini, open **Connectors → `+ Custom`**, paste `https://<YOUR_CLOUD_R
 
 ![Google Sign in confirmation screen](./assets/oauth-4-google-confirm.png)
 
-4. Once connected, Gemini will ask permission before running your first tool call (**Allow once** or **Always allow**):
+4. Once connected, your custom connectors appear at the bottom of the **Connectors** page under **Custom apps**, and Gemini will ask permission before running your first tool call (**Allow once** or **Always allow**):
+
+![Custom apps section at the bottom of the Gemini Connectors page](./assets/custom-apps-list.png)
 
 ![Gemini OAuth tool call permission prompt](./assets/oauth-5-gemini-allow-tool.png)
 
