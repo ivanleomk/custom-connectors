@@ -1,53 +1,63 @@
 from __future__ import annotations
 
-import os
-
 import httpx
 from fastapi import FastAPI
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.google import GoogleProvider
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from oauth_connector.oauth_store import GCSKeyValueStore
 
 POKEAPI_BASE = "https://pokeapi.co/api/v2"
 
-BASE_URL = os.environ["BASE_URL"].rstrip("/")
-GOOGLE_CLIENT_ID = os.environ["GOOGLE_CLIENT_ID"]
-GOOGLE_CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
-SESSION_SECRET = os.environ["SESSION_SECRET"]  # Generate once: openssl rand -hex 32
-GCS_BUCKET = os.environ.get("GCS_BUCKET", "")
-ALLOWED_EMAILS = {
-    e.strip().lower()
-    for e in os.environ.get("ALLOWED_EMAILS", "").split(",")
-    if e.strip()
-}
-
 # Add extra Google API scopes here if your tools call Google APIs (e.g. Drive)
 SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    base_url: str
+    google_client_id: str
+    google_client_secret: str
+    session_secret: str  # Generate once: openssl rand -hex 32
+    gcs_bucket: str = ""
+    allowed_emails: str = ""
+
+    @property
+    def allowed_email_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()}
+
+
+settings = Settings()
 
 
 class EmailAllowlistMiddleware(Middleware):
     """Restricts every MCP request strictly to ALLOWED_EMAILS."""
 
     async def on_request(self, context, call_next):
-        if ALLOWED_EMAILS:
+        if settings.allowed_email_set:
             token = get_access_token()
             email = str((token.claims or {}).get("email", "")).lower() if token else ""
-            if not email or email not in ALLOWED_EMAILS:
+            if not email or email not in settings.allowed_email_set:
                 raise PermissionError(f"Unauthorized account: {email or 'unknown'}")
         return await call_next(context)
 
 
 # Fixed jwt_signing_key + GCS client_storage keep OAuth working across Cloud Run restarts
 auth = GoogleProvider(
-    client_id=GOOGLE_CLIENT_ID,
-    client_secret=GOOGLE_CLIENT_SECRET,
-    base_url=f"{BASE_URL}/mcp",
+    client_id=settings.google_client_id,
+    client_secret=settings.google_client_secret,
+    base_url=f"{settings.base_url.rstrip('/')}/mcp",
     required_scopes=SCOPES,
-    jwt_signing_key=SESSION_SECRET,
-    client_storage=GCSKeyValueStore(bucket=GCS_BUCKET, prefix="pokemon-oauth") if GCS_BUCKET else None,
+    jwt_signing_key=settings.session_secret,
+    client_storage=(
+        GCSKeyValueStore(bucket=settings.gcs_bucket, prefix="pokemon-oauth")
+        if settings.gcs_bucket
+        else None
+    ),
     extra_authorize_params={"access_type": "offline", "prompt": "consent"},
 )
 
@@ -105,9 +115,10 @@ def health() -> dict[str, str]:
 @app.get("/.well-known/oauth-protected-resource")
 @app.get("/.well-known/oauth-protected-resource/{rest:path}")
 def oauth_protected_resource(rest: str = "") -> dict:
+    base = settings.base_url.rstrip("/")
     return {
-        "resource": f"{BASE_URL}/mcp/",
-        "authorization_servers": [f"{BASE_URL}/mcp"],
+        "resource": f"{base}/mcp/",
+        "authorization_servers": [f"{base}/mcp"],
         "scopes_supported": SCOPES,
         "bearer_methods_supported": ["header"],
     }
