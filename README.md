@@ -115,4 +115,35 @@ ALLOWED_EMAILS=you@gmail.com \
 ./deploy.sh
 ```
 
-Then in Gemini, open **Connectors → `+ Custom`**, paste `https://<YOUR_CLOUD_RUN_URL>/mcp/` into **Connect to an MCP server**, and click **Next**. Gemini automatically detects OAuth via `/.well-known/oauth-protected-resource` and prompts you to sign in with Google.
+Then in Gemini, open **Connectors → `+ Custom`**, paste `https://<YOUR_CLOUD_RUN_URL>/mcp/` into **Connect to an MCP server**, and click **Next**. Gemini automatically detects OAuth via `/.well-known/oauth-protected-resource` and walks you through the sign-in flow:
+
+1. Accept the custom connector prompt and click **Connect**:
+
+![Gemini Connect this MCP server consent modal](./assets/oauth-1-connect-modal.png)
+
+2. Approve FastMCP's **Application Access Request** (**Allow Access**):
+
+![FastMCP Application Access Request screen](./assets/oauth-2-fastmcp-consent.png)
+
+3. Sign in with an account listed in `ALLOWED_EMAILS`:
+
+![Google Choose an account screen](./assets/oauth-3-google-signin.png)
+
+![Google Sign in confirmation screen](./assets/oauth-4-google-confirm.png)
+
+4. Once connected, Gemini will ask permission before running your first tool call (**Allow once** or **Always allow**):
+
+![Gemini OAuth tool call permission prompt](./assets/oauth-5-gemini-allow-tool.png)
+
+#### Checking the registered OAuth `client_id`
+To see the `client_id` Gemini registered with your connector (useful for debugging):
+
+```bash
+# From Cloud Run logs:
+gcloud logging read \
+  'resource.type="cloud_run_revision" AND resource.labels.service_name="pokemon-oauth" AND httpRequest.requestUrl:"authorize"' \
+  --project="<YOUR_PROJECT_ID>" --limit=5 --format="value(httpRequest.requestUrl)"
+
+# Or inspect persisted registrations in GCS (when GCS_BUCKET is set):
+gcloud storage ls -r "gs://<YOUR_GCS_BUCKET>/pokemon-oauth/**"
+```
