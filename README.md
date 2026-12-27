@@ -51,9 +51,19 @@ The simplest connector is a single file: [`no-oauth/src/no_oauth_connector/serve
    ```
    **Why `--allow-unauthenticated`?** Cloud Run's IAM gate sits in front of your app. If it's locked down at the IAM layer, Gemini Agent gets a `403` before it can reach `/mcp/` (or even start an OAuth handshake in Part 2).
 4. **Connect to Gemini Agent:**
-   - Open **Gemini Agent → Connectors / Integrations → Add Custom Connector**.
-   - Paste `https://<YOUR_CLOUD_RUN_URL>/mcp/`, leave auth set to **None**, and save.
-   - Try asking: *"Look up Pikachu and compare its base stats to Gengar."*
+   - Open **Connectors** in Gemini and click **`+ Custom`** in the top right.
+
+![Gemini Connectors tab with + Custom button](./assets/connectors-tab.png)
+
+   - Paste `https://<YOUR_CLOUD_RUN_URL>/mcp/` into **Connect to an MCP server** and click **Next**.
+
+![Connect to an MCP server modal](./assets/connect-mcp-modal.png)
+
+   - Once connected, both tools appear under your connector's settings and can be called in chat:
+
+![Pokemon Connector synced in Gemini Connectors settings](./assets/connector-settings.png)
+
+![Gemini calling get_pokemon and list_pokemon_by_type live](./assets/gemini-live-test.jpg)
 
 > **Security note:** Because Cloud Run is publicly reachable, anyone with the URL can call a `no-oauth` connector. Use Part 2 for anything personal or private.
 
@@ -103,4 +113,4 @@ ALLOWED_EMAILS=you@gmail.com \
 ./deploy.sh
 ```
 
-Then in **Gemini Agent → Connectors / Integrations → Add Custom Connector**, paste `https://<YOUR_CLOUD_RUN_URL>/mcp/`. Gemini Agent will automatically discover your OAuth endpoints and prompt you to sign in with Google.
+Then in Gemini, open **Connectors → `+ Custom`**, paste `https://<YOUR_CLOUD_RUN_URL>/mcp/` into **Connect to an MCP server**, and click **Next**. Gemini automatically detects OAuth via `/.well-known/oauth-protected-resource` and prompts you to sign in with Google.
