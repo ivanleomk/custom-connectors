@@ -46,6 +46,9 @@ class EmailAllowlistMiddleware(Middleware):
         return await call_next(context)
 
 
+if not settings.gcs_bucket:
+    raise ValueError("GCS_BUCKET must be set to persist OAuth state on Cloud Run.")
+
 # Fixed jwt_signing_key + GCS client_storage keep OAuth working across Cloud Run restarts
 auth = GoogleProvider(
     client_id=settings.google_client_id,
@@ -53,11 +56,7 @@ auth = GoogleProvider(
     base_url=f"{settings.base_url.rstrip('/')}/mcp",
     required_scopes=SCOPES,
     jwt_signing_key=settings.session_secret,
-    client_storage=(
-        GCSKeyValueStore(bucket=settings.gcs_bucket, prefix="pokemon-oauth")
-        if settings.gcs_bucket
-        else None
-    ),
+    client_storage=GCSKeyValueStore(bucket=settings.gcs_bucket, prefix="pokemon-oauth"),
     extra_authorize_params={"access_type": "offline", "prompt": "consent"},
 )
 

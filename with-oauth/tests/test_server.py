@@ -5,7 +5,7 @@ os.environ["GOOGLE_CLIENT_ID"] = "test-client-id"
 os.environ["GOOGLE_CLIENT_SECRET"] = "test-client-secret"
 os.environ["SESSION_SECRET"] = "test-session-secret-0123456789abcdef"
 os.environ["ALLOWED_EMAILS"] = "you@gmail.com"
-os.environ.pop("GCS_BUCKET", None)
+os.environ["GCS_BUCKET"] = "test-bucket"
 
 from fastapi.testclient import TestClient
 
